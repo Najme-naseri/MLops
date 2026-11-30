@@ -89,6 +89,24 @@ def test_predict_returns_a_probability(client):
     assert body["model_version"] == "7"
 
 
+def test_support_calls_upper_boundary_is_accepted(client):
+    """The maximum allowed support_calls value is accepted."""
+    response = client.post(
+        "/predict",
+        json={**CUSTOMER, "support_calls": 50},
+    )
+    assert response.status_code == 200
+
+
+def test_support_calls_above_upper_boundary_is_rejected(client):
+    """A support_calls value just above the maximum is rejected."""
+    response = client.post(
+        "/predict",
+        json={**CUSTOMER, "support_calls": 51},
+    )
+    assert response.status_code == 422
+
+
 # parametrize runs the test below once per item: 4 bad inputs, 4 separate test results.
 @pytest.mark.parametrize(
     "change",
