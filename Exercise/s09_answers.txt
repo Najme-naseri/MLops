@@ -1,0 +1,153 @@
+
+1. چند پکیج در SBOM وجود دارد و از چه نوع‌هایی هستند؟
+
+برای ساخت SBOM از ابزار Syft و فرمت SPDX JSON استفاده کردم:
+
+syft -q churn-api:0.7.0 -o spdx-json=sbom.spdx.json
+
+سپس با استفاده از jq تعداد پکیج‌ها را بر اساس نوع بررسی کردم.
+
+نتایج:
+
+- Debian packages: 105
+- Python packages: 96
+- مجموع: 201
+
+بنابراین در SBOM با فرمت SPDX تعداد 201 پکیج شناسایی شد که شامل 105 پکیج Debian و 96 پکیج Python است.
+
+
+2. مقایسه نسخه سه پکیج با فایل uv.lock
+
+سه پکیج fastapi، mlflow و pillow را انتخاب کردم و نسخه آن‌ها را در SBOM با نسخه ثبت‌شده در فایل uv.lock مقایسه کردم.
+
+نتایج بررسی:
+
+- fastapi: نسخه در SBOM و uv.lock یکسان بود.
+- mlflow: نسخه در SBOM و uv.lock یکسان بود.
+- pillow: نسخه در SBOM و uv.lock یکسان بود.
+
+بنابراین می‌توان نتیجه گرفت نسخه‌های نصب‌شده در Docker Image با نسخه‌های قفل‌شده در فایل uv.lock مطابقت دارند.
+
+
+3. اسکن SBOM با Trivy و مقایسه با اسکن مستقیم Image
+
+ابتدا فایل SPDX را با Trivy اسکن کردم:
+
+trivy sbom --skip-db-update --offline-scan sbom.spdx.json
+
+نتیجه اسکن SPDX:
+
+- Critical: 0
+- High: 0
+- Medium: 5
+- Low: 1
+- مجموع: 6
+
+در خروجی اسکن، Trivy سیستم‌عامل را شناسایی نکرد و پیام زیر نمایش داده شد:
+
+Detected OS family="none"
+WARN Unsupported os family
+
+به همین دلیل فقط آسیب‌پذیری‌های پکیج‌های Python بررسی شدند.
+
+سپس Docker Image را مستقیماً اسکن کردم:
+
+trivy image --skip-db-update --offline-scan churn-api:0.7.0
+
+نتیجه اسکن مستقیم Image:
+
+Debian:
+- Critical: 2
+- High: 69
+- Medium: 138
+- Low: 118
+- Unknown: 14
+
+Python:
+- Critical: 0
+- High: 0
+- Medium: 5
+- Low: 1
+- Unknown: 0
+
+مجموع:
+- Critical: 2
+- High: 69
+- Medium: 143
+- Low: 119
+- Unknown: 14
+- مجموع کل: 347
+
+علت تفاوت نتایج:
+
+دلیل اصلی تفاوت این است که در اسکن SPDX، Trivy نتوانست سیستم‌عامل Debian را شناسایی کند و فقط پکیج‌های Python را بررسی کرد.
+
+اما هنگام اسکن مستقیم Image، سیستم‌عامل Debian 12.15 شناسایی شد و آسیب‌پذیری‌های مربوط به پکیج‌های سیستم‌عامل نیز مورد بررسی قرار گرفتند.
+
+انتخاب برای Quality Gate:
+
+من اسکن مستقیم Docker Image با Trivy را انتخاب می‌کنم؛ زیرا علاوه بر وابستگی‌های Python، پکیج‌های سیستم‌عامل را نیز بررسی می‌کند و دید کامل‌تری از وضعیت امنیتی Image نهایی ارائه می‌دهد.
+
+البته تعداد آسیب‌پذیری‌ها به‌تنهایی معیار کافی برای تصمیم‌گیری نیست و باید شناسه CVE، امکان رفع آسیب‌پذیری و شدت واقعی آن نیز بررسی شود.
+
+
+4. بررسی SBOM با فرمت CycloneDX و مقایسه با SPDX
+
+در مرحله بعد، با Syft فایل SBOM را با فرمت CycloneDX ایجاد کردم:
+
+syft -q churn-api:0.7.0 -o cyclonedx-json=sbom.cyclonedx.json
+
+نتایج شمارش پکیج‌ها:
+
+Debian:
+- SPDX: 105
+- CycloneDX: 105
+
+Python:
+- SPDX: 96
+- CycloneDX: 96
+
+مجموع پکیج‌های Debian و Python:
+- SPDX: 201
+- CycloneDX: 201
+
+تعداد کل Componentهای فایل CycloneDX برابر با 3684 بود.
+
+نکته این است که تعداد کل Componentها با مجموع پکیج‌های Debian و Python برابر نیست؛ زیرا CycloneDX می‌تواند Componentهای دیگری نیز داشته باشد و تمام Componentها الزاماً پکیج Debian یا Python نیستند.
+
+سپس فایل CycloneDX را با Trivy اسکن کردم:
+
+trivy sbom --skip-db-update --offline-scan sbom.cyclonedx.json
+
+نتیجه اسکن CycloneDX:
+
+- Critical: 0
+- High: 1
+- Medium: 14
+- Low: 22
+- مجموع: 37
+
+در این اسکن، Trivy توانست Debian 12.15 را شناسایی کند و 105 پکیج Debian را بررسی کند.
+
+مقایسه نتایج SPDX و CycloneDX:
+
+اگرچه تعداد پکیج‌های Debian و Python در هر دو فرمت یکسان بود، نتایج اسکن امنیتی متفاوت شدند:
+
+- SPDX: تعداد 6 آسیب‌پذیری
+- CycloneDX: تعداد 37 آسیب‌پذیری
+- اسکن مستقیم Image: تعداد 347 آسیب‌پذیری
+
+در فرمت CycloneDX، برخلاف SPDX، سیستم‌عامل Debian شناسایی شد. بنابراین تعدادی از آسیب‌پذیری‌های مربوط به Debian نیز گزارش شدند.
+
+با این حال، نتایج CycloneDX با اسکن مستقیم Image نیز یکسان نبود. این تفاوت می‌تواند به اطلاعات و جزئیات موجود در SBOM و نحوه شناسایی و تطبیق پکیج‌ها با پایگاه داده آسیب‌پذیری‌های Trivy مربوط باشد.
+
+
+5. جمع‌بندی نهایی
+
+در این تمرین با استفاده از Syft توانستم از Docker Image یک SBOM در دو فرمت SPDX و CycloneDX ایجاد کنم.
+
+همچنین با بررسی فایل SBOM مشخص شد که شامل 105 پکیج Debian و 96 پکیج Python است. نسخه سه پکیج انتخاب‌شده نیز با نسخه‌های ثبت‌شده در uv.lock مطابقت داشت.
+
+در ادامه با استفاده از Trivy آسیب‌پذیری‌های SBOM و Docker Image را بررسی کردم. نتایج نشان داد که نوع فرمت SBOM و اطلاعات موجود در آن می‌تواند بر شناسایی آسیب‌پذیری‌ها تأثیر بگذارد.
+
+در نهایت، برای پیاده‌سازی Quality Gate، اسکن مستقیم Docker Image با Trivy را انتخاب می‌کنم؛ زیرا پوشش کامل‌تری از اجزای Image ارائه می‌دهد و احتمال نادیده‌گرفتن آسیب‌پذیری‌های پکیج‌های سیستم‌عامل را کاهش می‌دهد.
