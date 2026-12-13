@@ -7,3 +7,4 @@ data/raw/churn.csv
 mlflow.db
 mlruns/
 shap_summary.png
+sbom*.json
