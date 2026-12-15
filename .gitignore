@@ -8,3 +8,7 @@ mlflow.db
 mlruns/
 shap_summary.png
 sbom*.json
+dist/
+deploy/requirements.txt
+dist/
+deploy/requirements.txt
