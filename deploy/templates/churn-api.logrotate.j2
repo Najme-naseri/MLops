@@ -1,7 +1,7 @@
-# Managed by Ansible. Keep 7 daily, compressed copies of the API log.
+# Managed by Ansible. Keep {{ logrotate_retention }} daily, compressed copies of the API log.
 /var/log/churn-api/*.log {
     daily
-    rotate 7
+    rotate {{ logrotate_retention }}
     compress
     delaycompress
     missingok
