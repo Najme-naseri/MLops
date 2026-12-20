@@ -1,0 +1,53 @@
+# Ansible Deployment Exercise – Log Retention
+
+### 1. Playbook modification
+
+I added a new variable to `deploy/deploy.yml`:
+
+```yaml
+logrotate_retention: 14
+```
+
+Then I updated `deploy/templates/churn-api.logrotate.j2` to use the variable:
+
+```jinja2
+rotate {{ logrotate_retention }}
+```
+
+This changed the log retention policy from 7 to 14 rotated copies.
+
+### 2. Dry run (`--check --diff`)
+
+I ran Ansible in check mode.
+
+Result:
+
+```text
+changed=1
+failed=0
+```
+
+The task `Libraries are installed in the virtual environment` was reported as changed. The logrotate task was `ok` because the previous deployment had already applied the new configuration.
+
+### 3. First actual deployment
+
+I ran:
+
+```bash
+make deploy
+```
+
+Result:
+
+```text
+changed=0
+failed=0
+```
+
+No additional changes were required because the desired configuration had already been applied during the earlier deployment.
+
+### 4. Idempotency
+
+The deployment was already in the desired state. Ansible detected no further changes.
+
+This demonstrates Ansible idempotency: running the playbook repeatedly does not make unnecessary changes when the target system is already configured correctly.

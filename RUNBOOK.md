@@ -269,54 +269,133 @@ The most recent rotated file may be `api.log.1`. Because `delaycompress` is enab
 
 ## 8. Model rollback
 
-The default model URI is:
+The API uses the following default model URI:
 
 ```text
 models:/churn@champion
 ```
 
-The `champion` alias identifies the model version used by the API.
+The `champion` alias identifies the model version selected for serving by the API.
 
-### Rollback using the MLflow UI
+### 8.1 Find the currently serving model version
 
-1. Open the MLflow UI from the host:
-
-   ```text
-   http://localhost:5050
-   ```
-
-2. Open the registered model named `churn`.
-
-3. Assign the `champion` alias to the previously working model version.
-
-4. Restart the API inside the VM so it can load the model selected by the configured alias:
-
-   ```bash
-   sudo systemctl restart churn-api
-   ```
-
-5. Verify readiness from the host:
-
-   ```bash
-   curl -i http://localhost:8090/ready
-   ```
-
-### Rollback using an explicit model version
-
-The deployment playbook also documents an explicit model-version override. For example, to deploy version 1:
+Run this command on the host:
 
 ```bash
-cd ~/mlops-lab/s10/deploy
-uv run ansible-playbook deploy.yml -e model_uri=models:/churn/1
+curl -sS http://localhost:8090/ready
 ```
 
-After deployment, verify the API:
+Example output:
+
+```json
+{"status":"ready","model_version":"4"}
+```
+
+Check the `model_version` field to identify the version currently serving requests.
+
+### 8.2 Rollback to a previous model version
+
+If the currently serving model has a problem, deploy a previously tested version.
+
+For example, to roll back to version 3:
+
+```bash
+cd ~/work/churn-mlops
+/usr/bin/time -p make rollback VERSION=3
+```
+
+Replace `3` with the version number of the known-good model.
+
+The command runs the Ansible deployment playbook and overrides the model URI with:
+
+```text
+models:/churn/3
+```
+
+The deployment updates the API environment configuration and restarts the `churn-api` systemd service. Nginx does not need to restart for a model-only rollback.
+
+In the tested rollback to model version 3, the deployment completed
+in 13.60 seconds. Actual duration may vary depending on VM and
+model-loading conditions.
+
+### 8.3 Verify that rollback completed
+
+Run this command on the host:
 
 ```bash
 curl -i http://localhost:8090/ready
 ```
 
-Use a model version that is known to be available and working in MLflow.
+A successful rollback should return:
+
+- HTTP status `200`
+- JSON status `ready`
+- `model_version` equal to the rollback target (for example, `3`)
+
+If the response does not show the expected version, investigate the service logs before considering the rollback complete.
+
+### 8.4 Troubleshooting a failed rollback
+
+Possible causes include:
+
+1. **Model version is missing or unavailable in MLflow.** Check that the requested version exists and that its artifacts can be accessed.
+2. **SSH or Ansible deployment failed.** Check the deployment command output, SSH connectivity, and private-key permissions.
+3. **The API failed to load the model or restart.** Check the service status and logs inside the VM.
+4. **VM is stopped or SSH is unavailable.** If Ansible reports `Connection refused` on port `2223`, check whether the `mlops-vm` container is running on the host:
+
+   ```bash
+   docker ps -a
+   ```
+
+   If the VM is stopped, start it using the project's documented VM startup procedure, then verify SSH connectivity before retrying the rollback:
+
+   ```bash
+   make vm-ssh
+   ```
+Useful diagnostic commands (run inside the VM):
+
+```bash
+sudo systemctl status churn-api --no-pager
+sudo journalctl -u churn-api -n 100 --no-pager
+sudo tail -n 100 /var/log/churn-api/api.log
+```
+
+If the API returns HTTP 502, also inspect the Nginx error log:
+
+```bash
+sudo tail -n 100 /var/log/nginx/churn-api.error.log
+```
+
+Do not consider the rollback successful until `/ready` returns HTTP 200 and reports the intended model version.
+
+### 8.5 Roll forward
+
+After the issue with the newer model has been resolved and the intended model version has been validated, move the MLflow `champion` alias to that approved version.
+
+Then run the normal deployment from the project root:
+
+```bash
+cd ~/work/churn-mlops
+make deploy
+```
+
+The normal deployment uses the configured default URI:
+
+```text
+models:/churn@champion
+```
+
+Verify the result:
+
+```bash
+curl -i http://localhost:8090/ready
+```
+
+The response should return HTTP 200 and show the model version currently assigned to the `champion` alias.
+
+The roll-forward scenario was successfully tested. After rolling
+back to version 3, the normal deployment restored the model version
+selected by the MLflow champion alias.
 
 ## 9. Troubleshooting checklist
 
