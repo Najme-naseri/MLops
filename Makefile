@@ -1,6 +1,6 @@
 # Targets that are not file names (always run them, even if a file with the same name exists).
 .PHONY: data train lint test runs register promote models predict contract serve image scan push run-image \
-	vm-image vm-up vm-ssh release deploy rollback
+	vm-image vm-up vm-ssh release deploy rollback k8s-up k8s-deploy k8s-status k8s-forward
 # `PORT` is the API port, default 8000 (make serve PORT=9000). ?= sets it only if it is empty.
 PORT ?= 8000
 # Session 9: image name and tag, local registry, and how the container reaches MLflow
@@ -20,6 +20,13 @@ VM_SSH_PORT ?= 2223
 VM_HTTP_PORT ?= 8090
 VM_KEY ?= $(HOME)/.ssh/mlops_vm
 KNOWN_HOSTS ?= $(HOME)/.ssh/known_hosts
+# Session 11: the kind cluster. Every kubectl command names the context, so it never
+# touches another cluster in your kubeconfig by mistake.
+CLUSTER ?= mlops
+KCTX ?= kind-$(CLUSTER)
+KUBECTL = kubectl --context $(KCTX)
+LAB_DIR ?= $(HOME)/mlops-lab
+FORWARD_PORT ?= 8002
 
 # Targets from earlier sessions (1 to 6)
 # `data`: build the synthetic churn dataset in data/raw/churn.csv (Session 1).
@@ -103,7 +110,7 @@ vm-up:
 	test -f $(VM_KEY) || ssh-keygen -q -t ed25519 -N "" -C mlops-vm -f $(VM_KEY)
 	docker cp $(VM_KEY).pub $(VM_NAME):/home/ubuntu/.ssh/authorized_keys
 	docker exec $(VM_NAME) chown ubuntu:ubuntu /home/ubuntu/.ssh/authorized_keys
-	ssh-keygen -R "[127.0.0.1]:$(VM_SSH_PORT)" -f $(KNOWN_HOSTS) >/dev/null 2>&1 || true
+	-ssh-keygen -R "[127.0.0.1]:$(VM_SSH_PORT)" -f $(KNOWN_HOSTS) 2>/dev/null
 
 # `vm-ssh`: log in to the VM as user ubuntu.
 vm-ssh:
@@ -123,3 +130,25 @@ deploy: release
 rollback:
 	cd deploy && uv run ansible-playbook deploy.yml -e ansible_port=$(VM_SSH_PORT) --private-key $(VM_KEY) \
 	  -e model_uri=models:/churn/$(VERSION)
+
+# Session 11: Kubernetes on kind
+# `k8s-up`: create the registry + cluster (course script) and connect the node to the lab network
+# so pods reach MLflow as http://mlflow:5000.
+k8s-up:
+	$(LAB_DIR)/scripts/kind-up.sh
+	docker network connect $(NETWORK) $(CLUSTER)-control-plane 2>/dev/null || true
+
+# `k8s-deploy`: apply the manifests in k8s/ and wait until all pods are ready.
+k8s-deploy:
+	$(KUBECTL) apply -f k8s/namespace.yaml
+	$(KUBECTL) apply -f k8s/
+	$(KUBECTL) -n churn rollout status deployment/churn-api --timeout=180s
+
+# `k8s-status`: what is running (pods, ReplicaSets, service) and the rollout history.
+k8s-status:
+	$(KUBECTL) -n churn get deploy,rs,pods,svc
+	$(KUBECTL) -n churn rollout history deployment/churn-api
+
+# `k8s-forward`: reach the service from the laptop on http://localhost:8002 (Ctrl+C stops it).
+k8s-forward:
+	$(KUBECTL) -n churn port-forward svc/churn-api $(FORWARD_PORT):80
