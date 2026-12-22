@@ -142,8 +142,10 @@ k8s-up:
 k8s-deploy:
 	$(KUBECTL) apply -f k8s/namespace.yaml
 	$(KUBECTL) apply -f k8s/
+	ip=$$(docker inspect -f '{{(index .NetworkSettings.Networks "$(NETWORK)").IPAddress}}' mlflow) && test -n "$$ip" && \
+	printf 'apiVersion: v1\nkind: Endpoints\nmetadata:\n  name: mlflow\n  namespace: churn\nsubsets:\n- addresses: [{ip: %s}]\n  ports: [{name: http, port: 5000}]\n' "$$ip" | $(KUBECTL) apply -f -
+	$(KUBECTL) -n churn rollout restart deployment/churn-api
 	$(KUBECTL) -n churn rollout status deployment/churn-api --timeout=180s
-
 # `k8s-status`: what is running (pods, ReplicaSets, service) and the rollout history.
 k8s-status:
 	$(KUBECTL) -n churn get deploy,rs,pods,svc
