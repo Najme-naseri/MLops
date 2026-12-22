@@ -1,0 +1,35 @@
+### Exercise: Scaling the Deployment
+
+**File changed:** `k8s/deployment.yaml`
+
+I increased the Deployment's `spec.replicas` value from `2` to `4` and applied the updated configuration:
+
+```bash
+kubectl --context kind-mlops apply -f k8s/deployment.yaml
+```
+
+**Results:**
+
+- **Number of Pods:** 4
+- **Ready Pods:** 4/4
+- **Pod status:** All four Pods were Running.
+- **Restarts:** 0
+- **Rollout status:** Successfully completed.
+- **Reported rollout status command duration:** 0.121 seconds.
+
+**Node capacity:**
+
+The cluster has a single node, `mlops-control-plane`, with 12 CPU cores and approximately 7.65 GiB of allocatable memory.
+
+After scaling, the node's allocated resources were:
+
+| Resource | Requests | Limits |
+|---|---:|---:|
+| CPU | 11% | 16% |
+| Memory | 16% | 30% |
+
+The four application Pods request a total of 400m CPU and 1024Mi memory.
+
+**Conclusion:**
+
+The single-node cluster had sufficient capacity to run all four replicas. All Pods were successfully scheduled and became Ready without any restarts or scheduling issues.
