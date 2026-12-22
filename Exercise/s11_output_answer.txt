@@ -1,0 +1,126 @@
+2. Memory was measured inside an individual Pod using the cgroup v2 file /sys/fs/cgroup/memory.current. To make the measurements comparable, prediction requests were sent directly to one Pod through port-forwarding.
+Experiment	Memory limit	Memory usage	Result
+Idle	—	181.7 MiB	Running
+After 30 predictions	—	188.41 MiB	All 30 requests succeeded
+After 30 predictions	320 Mi	186.18 MiB	All 30 requests succeeded
+After 30 predictions	256 Mi	186.70 MiB	All 30 requests succeeded
+Commands used to measure memory:
+
+First, I selected a Pod:
+kubectl --context kind-mlops -n churn get pods
+
+
+Then I read its current memory usage:
+POD=churn-api-xxxxxxxxxx-xxxxx
+
+kubectl --context kind-mlops -n churn exec "$POD" -- \
+  cat /sys/fs/cgroup/memory.current
+
+
+To display the result in MiB:
+kubectl --context kind-mlops -n churn exec "$POD" -- sh -c \
+  'awk "{printf \"Memory usage: %.2f MiB\n\", \$1/1048576}" /sys/fs/cgroup/memory.current'
+
+
+I forwarded a local port directly to the selected Pod:
+kubectl --context kind-mlops -n churn port-forward pod/$POD 8002:8000
+
+
+In another terminal, I sent 30 prediction requests:
+for i in $(seq 1 30); do
+  echo -n "Request $i: "
+  curl -sS -o /tmp/predict-response.json \
+    -w "%{http_code}\n" \
+    -X POST localhost:8002/predict \
+    -H 'Content-Type: application/json' \
+    -d @examples/customer.json
+done
+
+
+Conclusion: The lowest tested memory limit was 256 MiB, and all 30 prediction requests succeeded. However, I selected 320 MiB as the final memory limit to provide additional headroom above the observed usage.
+3. k8s/deployment.yaml
+Setting	Final value	Reason
+Replicas	2	Two API instances are maintained
+CPU request	100m	Minimum CPU reservation
+CPU limit	500m	Allows temporary CPU usage up to 0.5 core
+Memory request	256Mi	Reservation above observed memory usage
+Memory limit	320Mi	Additional memory headroom
+Startup period	5 seconds	Checks startup readiness every 5 seconds
+Startup failure threshold	12	Allows approximately 60 seconds for startup
+Readiness period	6 seconds	Checks whether the Pod can receive traffic
+Liveness period	10 seconds	Checks whether the application is alive
+Why these probe settings?
+- startupProbe uses /ready because the API is not ready until the model is loaded.
+- 5 × 12 = 60 seconds gives the application approximately one minute to become ready before Kubernetes restarts the container.
+- readinessProbe also uses /ready so traffic is sent only to Pods that have loaded the model successfully.
+- livenessProbe uses /health to check whether the application process is alive independently of model readiness.
+Why different memory requests and limits?
+
+The observed memory consumption was approximately 182–188 MiB. A request of 256 MiB provides a reservation above that usage, while a limit of 320 MiB provides an additional 64 MiB of headroom.
+
+4. Pod description — Resources and probes
+Both Churn API Pods were running successfully and were Ready. They had identical resource requests, limits, and probe configurations.
+Resource configuration
+Resource	Request	Limit
+CPU	100m	500m
+Memory	256Mi	320Mi
+Probe configuration
+Probe	Endpoint	Initial delay	Period	Failure threshold
+Startup	/ready	0s	5s	12
+Readiness	/ready	5s	6s	3
+Liveness	/health	10s	10s	3
+Actual kubectl describe pod output
+The following output was collected from the two running Pods:
+Pod: churn-api-5c76559b7f-57fsz
+
+Ready: True
+Restart Count: 0
+
+Limits:
+  cpu:     500m
+  memory:  320Mi
+
+Requests:
+  cpu:      100m
+  memory:   256Mi
+
+Liveness:
+  http-get http://:http/health
+  delay=10s timeout=1s period=10s
+  #success=1 #failure=3
+
+Readiness:
+  http-get http://:http/ready
+  delay=5s timeout=1s period=6s
+  #success=1 #failure=3
+
+Startup:
+  http-get http://:http/ready
+  delay=0s timeout=1s period=5s
+  #success=1 #failure=12
+The startup probe allows the application approximately 60 seconds to become ready before Kubernetes restarts the container. The readiness probe prevents traffic from being sent to a Pod until its model is loaded and the /ready endpoint succeeds. The liveness probe checks the /health endpoint to determine whether the application is alive.
+
+Both Pods successfully passed all probes and had zero restarts in the final state.
+
+5. Part 2c — Watch rollout
+I changed the readiness probe period from 5 to 6 seconds to trigger a rollout. Kubernetes created new Pods and waited until each became Ready before terminating the old Pods. The rollout completed successfully, and the Deployment returned to 2/2 available replicas.
+
+1. What was the maximum number of Pods during the rollout, and why?
+
+The maximum was 3 Pods: 2 desired replicas plus 1 extra Pod allowed by maxSurge: 1. maxUnavailable: 0 ensured that both replicas remained available during the update.
+
+2. What happened to the old ReplicaSet?
+
+The old ReplicaSet (churn-api-7f7679948b) was not deleted; it remained with zero replicas. Keeping old ReplicaSets allows Kubernetes to roll back to a previous Deployment revision.
+
+3. How many revisions do you have, and what was your change-cause?
+
+There were 11 visible revisions (14–24). My change-cause was:
+Session 11: changed readiness probe period to 6 seconds
+
+
+The same change-cause appeared in revisions 23 and 24 because the annotation update and the Pod template update created separate revisions.
+
+Final status:
+NAME        READY   UP-TO-DATE   AVAILABLE
+churn-api   2/2     2            2
