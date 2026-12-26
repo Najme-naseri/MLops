@@ -1,6 +1,7 @@
 # Targets that are not file names (always run them, even if a file with the same name exists).
 .PHONY: data train lint test runs register promote models predict contract serve image scan push run-image \
-	vm-image vm-up vm-ssh release deploy rollback k8s-up k8s-deploy k8s-status k8s-forward
+	vm-image vm-up vm-ssh release deploy rollback k8s-up k8s-deploy k8s-status k8s-forward \
+	ingress-up ingress-apply helm-lint helm-template helm-deploy helm-status helm-rollback helm-uninstall
 # `PORT` is the API port, default 8000 (make serve PORT=9000). ?= sets it only if it is empty.
 PORT ?= 8000
 # Session 9: image name and tag, local registry, and how the container reaches MLflow
@@ -27,6 +28,17 @@ KCTX ?= kind-$(CLUSTER)
 KUBECTL = kubectl --context $(KCTX)
 LAB_DIR ?= $(HOME)/mlops-lab
 FORWARD_PORT ?= 8002
+# Session 12: Traefik (Ingress) and Helm. Every helm command names the context too.
+HELM = helm --kube-context $(KCTX)
+TRAEFIK_CHART ?= $(LAB_DIR)/charts/traefik-41.5.0.tgz
+TRAEFIK_VALUES ?= $(LAB_DIR)/k8s/traefik-values.yaml
+CHART ?= chart/churn-api
+RELEASE ?= churn-api
+# STAGE picks the values file (dev or prod). NS is the namespace of the release.
+STAGE ?= dev
+NS ?= churn
+# Extra helm options, for example: make helm-deploy HELM_ARGS="--set replicaCount=3"
+HELM_ARGS ?=
 
 # Targets from earlier sessions (1 to 6)
 # `data`: build the synthetic churn dataset in data/raw/churn.csv (Session 1).
@@ -142,10 +154,8 @@ k8s-up:
 k8s-deploy:
 	$(KUBECTL) apply -f k8s/namespace.yaml
 	$(KUBECTL) apply -f k8s/
-	ip=$$(docker inspect -f '{{(index .NetworkSettings.Networks "$(NETWORK)").IPAddress}}' mlflow) && test -n "$$ip" && \
-	printf 'apiVersion: v1\nkind: Endpoints\nmetadata:\n  name: mlflow\n  namespace: churn\nsubsets:\n- addresses: [{ip: %s}]\n  ports: [{name: http, port: 5000}]\n' "$$ip" | $(KUBECTL) apply -f -
-	$(KUBECTL) -n churn rollout restart deployment/churn-api
 	$(KUBECTL) -n churn rollout status deployment/churn-api --timeout=180s
+
 # `k8s-status`: what is running (pods, ReplicaSets, service) and the rollout history.
 k8s-status:
 	$(KUBECTL) -n churn get deploy,rs,pods,svc
@@ -154,3 +164,40 @@ k8s-status:
 # `k8s-forward`: reach the service from the laptop on http://localhost:8002 (Ctrl+C stops it).
 k8s-forward:
 	$(KUBECTL) -n churn port-forward svc/churn-api $(FORWARD_PORT):80
+
+# Session 12: Ingress with Traefik and a Helm chart
+# `ingress-up`: install (or upgrade) Traefik from the offline chart; NodePorts 30080/30443 -> laptop 8080/8443.
+ingress-up:
+	$(HELM) upgrade --install traefik $(TRAEFIK_CHART) -n traefik --create-namespace \
+	  -f $(TRAEFIK_VALUES) --wait --timeout 120s
+
+# `ingress-apply`: apply the plain Ingress (k8s/ingress.yaml) for churn.localhost.
+ingress-apply:
+	$(KUBECTL) apply -f k8s/ingress.yaml
+
+# `helm-lint`: check the chart for mistakes (no cluster needed).
+helm-lint:
+	$(HELM) lint $(CHART) -f $(CHART)/values-$(STAGE).yaml
+
+# `helm-template`: print the YAML the chart makes for STAGE (no cluster change).
+helm-template:
+	$(HELM) template $(RELEASE) $(CHART) -n $(NS) -f $(CHART)/values-$(STAGE).yaml $(HELM_ARGS)
+
+# `helm-deploy`: install or upgrade the release with the values of STAGE, wait until ready.
+helm-deploy:
+	$(HELM) upgrade --install $(RELEASE) $(CHART) -n $(NS) --create-namespace \
+	  -f $(CHART)/values-$(STAGE).yaml --wait --timeout 120s $(HELM_ARGS)
+
+# `helm-status`: the release, its history, and what runs in the namespace.
+helm-status:
+	$(HELM) list -n $(NS)
+	$(HELM) history $(RELEASE) -n $(NS)
+	$(KUBECTL) -n $(NS) get deploy,pods,svc,ingress
+
+# `helm-rollback`: go back to a revision: make helm-rollback REV=2
+helm-rollback:
+	$(HELM) rollback $(RELEASE) $(REV) -n $(NS) --wait --timeout 120s
+
+# `helm-uninstall`: remove the release (the namespace stays).
+helm-uninstall:
+	$(HELM) uninstall $(RELEASE) -n $(NS)
