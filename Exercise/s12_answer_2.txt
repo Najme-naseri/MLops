@@ -1,0 +1,236 @@
+# Exercise 2 – Add a Configurable Value to the Helm Chart
+
+## 1. Choosing the configurable value
+
+I selected `readinessProbe.periodSeconds` because its value was hard-coded in the Deployment template.
+
+Before the change, the readiness probe interval was fixed at 5 seconds:
+
+```yaml
+readinessProbe:
+  httpGet:
+    path: /ready
+    port: http
+  initialDelaySeconds: 5
+  periodSeconds: 5
+  failureThreshold: 3
+```
+
+This value is useful to configure because different environments may require different readiness-check intervals.
+
+## 2. Changes to the Helm chart
+
+### 2.1. `values.yaml`
+
+I added a new configurable value with a default of 5 seconds:
+
+```yaml
+# Readiness probe configuration.
+readinessProbe:
+  # Seconds between consecutive readiness checks.
+  periodSeconds: 5
+```
+
+The default value remains 5, preserving the previous readiness-probe behavior when the chart is used with its default values.
+
+### 2.2. `templates/deployment.yaml`
+
+I replaced the hard-coded value:
+
+```yaml
+periodSeconds: 5
+```
+
+with a Helm value reference:
+
+```yaml
+periodSeconds: {{ .Values.readinessProbe.periodSeconds }}
+```
+
+The Deployment now obtains the readiness-probe interval from the chart values.
+
+### 2.3. Environment-specific values
+
+I configured different values for development and production.
+
+In `values-dev.yaml`:
+
+```yaml
+readinessProbe:
+  periodSeconds: 3
+```
+
+In `values-prod.yaml`:
+
+```yaml
+readinessProbe:
+  periodSeconds: 10
+```
+
+The development environment uses a shorter interval to detect readiness changes sooner. Production uses a longer interval to reduce the frequency of readiness checks.
+
+### 2.4. `Chart.yaml`
+
+I changed the chart version from `0.1.0` to `0.1.1`.
+
+The chart version was incremented because the chart's configuration and Deployment template were modified. The application version remained unchanged at `0.7.0`.
+
+## 3. Helm lint
+
+I validated both environment configurations using:
+
+```bash
+make helm-lint
+make helm-lint STAGE=prod
+```
+
+Both commands completed successfully:
+
+```text
+1 chart(s) linted, 0 chart(s) failed
+```
+
+This confirmed that the chart passed Helm lint for both development and production.
+
+## 4. Comparing rendered templates
+
+I rendered the chart before and after the change and compared the outputs.
+
+Commands:
+
+```bash
+make helm-template STAGE=dev > /tmp/churn-dev-before.yaml
+make helm-template STAGE=prod > /tmp/churn-prod-before.yaml
+
+make helm-template STAGE=dev > /tmp/churn-dev-after.yaml
+make helm-template STAGE=prod > /tmp/churn-prod-after.yaml
+
+diff -u /tmp/churn-dev-before.yaml /tmp/churn-dev-after.yaml
+diff -u /tmp/churn-prod-before.yaml /tmp/churn-prod-after.yaml
+```
+
+The relevant differences in the rendered Deployment were:
+
+**Development:**
+
+```diff
+-            periodSeconds: 5
++            periodSeconds: 3
+```
+
+**Production:**
+
+```diff
+-            periodSeconds: 5
++            periodSeconds: 10
+```
+
+The chart metadata also changed from `churn-api-0.1.0` to `churn-api-0.1.1`, as expected.
+
+The rendered output therefore confirmed that the new value is configurable and that the two environments use different intervals.
+
+## 5. Deploying dev and verifying the value in Kubernetes
+
+I deployed the development configuration using:
+
+```bash
+make helm-deploy STAGE=dev
+```
+
+The Helm upgrade completed successfully with status:
+
+```text
+STATUS: deployed
+```
+
+I then queried the Deployment directly to verify the value applied in the Kubernetes cluster:
+
+```bash
+kubectl --context kind-mlops -n churn get deployment churn-api \
+  -o jsonpath='{.spec.template.spec.containers[?(@.name=="api")].readinessProbe.periodSeconds}{"\n"}'
+```
+
+Output:
+
+```text
+3
+```
+
+This confirmed that the development Deployment was using a readiness-probe interval of 3 seconds.
+
+## 6. Testing `--set`, Helm history, and rollback
+
+To test overriding a chart value from the command line, I ran:
+
+```bash
+make helm-deploy STAGE=dev HELM_ARGS="--set readinessProbe.periodSeconds=7"
+```
+
+The upgrade completed successfully and Helm created revision 15.
+
+I inspected the release history and user-supplied values:
+
+```bash
+helm --kube-context kind-mlops history churn-api -n churn
+
+helm --kube-context kind-mlops get values churn-api -n churn
+```
+
+Before rollback, `helm get values` showed:
+
+```yaml
+readinessProbe:
+  periodSeconds: 7
+```
+
+This confirmed that the command-line override had been applied and stored in the release configuration.
+
+I then rolled back to revision 10:
+
+```bash
+make helm-rollback REV=10
+```
+
+Helm reported:
+
+```text
+Rollback was a success! Happy Helming!
+```
+
+After rollback, I checked the release history and values again. The resulting rollback revision was 12, with the description `Rollback to 10`. The restored user-supplied values contained:
+
+```yaml
+readinessProbe:
+  periodSeconds: 3
+```
+
+I also verified the Deployment value directly:
+
+```bash
+kubectl --context kind-mlops -n churn get deployment churn-api \
+  -o jsonpath='{.spec.template.spec.containers[?(@.name=="api")].readinessProbe.periodSeconds}{"\n"}'
+```
+
+Output:
+
+```text
+3
+```
+
+The value changed from 7 back to 3 because the rollback restored the configuration of revision 10, which had been deployed using the development values file.
+
+Helm recorded the rollback as a new release revision rather than deleting the previous history.
+
+## 7. Conclusion
+
+I converted the hard-coded readiness-probe interval into a configurable Helm value.
+
+The chart now supports:
+
+- A default interval of 5 seconds.
+- A development interval of 3 seconds.
+- A production interval of 10 seconds.
+
+Both development and production configurations passed Helm lint. The rendered templates showed the expected environment-specific differences, and the development value was verified directly in Kubernetes.
+
+Finally, I tested a command-line override using `--set`, inspected the release history and values, and successfully rolled back to a previous revision.
