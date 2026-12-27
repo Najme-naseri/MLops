@@ -1,0 +1,86 @@
+# Homework: Adding a Second Ingress Host
+
+## 1. Files Changed
+
+I modified the following files:
+
+**`chart/churn-api/templates/ingress.yaml`**
+
+I updated the Ingress template to use Helm's `range` function instead of a single host value. This allows Helm to generate a separate Ingress rule for each hostname.
+
+I also used `$` to access the root Helm context inside the range loop.
+
+**`chart/churn-api/values.yaml`**
+
+I changed `ingress.host` from a list of two hosts to a list containing three hosts:
+
+- `churn.localhost`
+- `prod.churn.localhost`
+- `api.prod.churn.localhost`
+
+## 2. Helm Deployment
+
+I validated and deployed the chart using Helm:
+
+```bash
+helm lint chart/churn-api
+
+helm upgrade --install churn-api chart/churn-api \
+  -f chart/churn-api/values.yaml
+```
+
+The Helm installation completed successfully.
+
+## 3. Ingress Verification
+
+I checked the Ingress configuration:
+
+```bash
+kubectl get ingress
+```
+
+The output showed all three configured hosts:
+
+```text
+churn.localhost
+prod.churn.localhost
+api.prod.churn.localhost
+```
+
+## 4. Testing with curl
+
+I tested the production hostname:
+
+```bash
+curl -i http://prod.churn.localhost:8080/ready
+```
+
+Result:
+
+```text
+HTTP/1.1 200 OK
+{"status":"ready","model_version":"4"}
+```
+
+I also tested the second hostname:
+
+```bash
+curl -i http://api.prod.churn.localhost:8080/ready
+```
+
+Result:
+
+```text
+HTTP/1.1 200 OK
+{"status":"ready","model_version":"4"}
+```
+
+Both production hostnames successfully reached the API and returned HTTP 200 OK.
+
+## 5. Conclusion
+
+I successfully configured multiple hostnames in the Kubernetes Ingress using Helm's `range` function.
+
+Both `prod.churn.localhost` and `api.prod.churn.localhost` successfully routed requests to the same API Service.
+
+All configuration changes were made in the Helm chart and applied using `helm upgrade`, keeping Git and Helm as the source of truth.
