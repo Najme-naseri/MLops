@@ -9,7 +9,7 @@ data:
   seed: 42
 train:
   # inverse regularization strength: smaller C = simpler, more careful model
-  C: 0.1
+  C: 0.5
   # max optimizer steps; too few gives a ConvergenceWarning
   max_iter: 500
   # None keeps the original class weighting behavior
