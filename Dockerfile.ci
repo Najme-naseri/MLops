@@ -23,3 +23,8 @@ ENV UV_LINK_MODE=copy \
 WORKDIR /app
 
 # Keep tools available for CI commands
+
+# Trivy and its vulnerability database
+COPY --from=aquasec/trivy:0.77.0 /usr/local/bin/trivy /usr/local/bin/trivy
+ENV TRIVY_CACHE_DIR=/opt/trivy-cache
+RUN trivy image --download-db-only
