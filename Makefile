@@ -1,7 +1,8 @@
 # Targets that are not file names (always run them, even if a file with the same name exists).
 .PHONY: data train lint test runs register promote models predict contract serve image scan push run-image \
 	vm-image vm-up vm-ssh release deploy rollback k8s-up k8s-deploy k8s-status k8s-forward \
-	ingress-up ingress-apply helm-lint helm-template helm-deploy helm-status helm-rollback helm-uninstall
+	ingress-up ingress-apply helm-lint helm-template helm-deploy helm-status helm-rollback helm-uninstall \
+	runner-up mon-up mon-down mon-status api-break api-fix load drift
 # `PORT` is the API port, default 8000 (make serve PORT=9000). ?= sets it only if it is empty.
 PORT ?= 8000
 # Session 9: image name and tag, local registry, and how the container reaches MLflow
@@ -39,6 +40,15 @@ STAGE ?= dev
 NS ?= churn
 # Extra helm options, for example: make helm-deploy HELM_ARGS="--set replicaCount=3"
 HELM_ARGS ?=
+# Session 13: CI, monitoring and drift.
+# The monitoring stack (Prometheus, Grafana and one API container) is described in monitoring/.
+MON = docker compose -f monitoring/docker-compose.yml
+API_URL ?= http://localhost:8003
+PROM_URL ?= http://localhost:9090
+# Traffic generator: requests per second, how long, and the share of wrong requests (0 to 1).
+RPS ?= 5
+DURATION ?= 60
+BAD ?= 0
 
 # Targets from earlier sessions (1 to 6)
 # `data`: build the synthetic churn dataset in data/raw/churn.csv (Session 1).
@@ -201,3 +211,37 @@ helm-rollback:
 # `helm-uninstall`: remove the release (the namespace stays).
 helm-uninstall:
 	$(HELM) uninstall $(RELEASE) -n $(NS)
+
+# Session 13: CI, monitoring, drift
+# `runner-up`: start the Gitea Actions runner of the lab (compose profile "ci").
+runner-up:
+	cd $(LAB_DIR)/compose && docker compose --profile ci up -d gitea-runner
+
+# `mon-up`: start Prometheus (9090), Grafana (3001) and the API for monitoring (8003).
+mon-up:
+	$(MON) up -d
+
+# `mon-down`: stop them (the data stays; never add -v in class).
+mon-down:
+	$(MON) down
+
+# `mon-status`: containers of the monitoring stack and the state of the Prometheus targets.
+mon-status:
+	$(MON) ps
+	@curl -s $(PROM_URL)/api/v1/targets | python3 -c "import json,sys; [print(t['labels']['job'], t['health']) for t in json.load(sys.stdin)['data']['activeTargets']]"
+
+# `api-break`: restart the API with a model that does not exist: /predict answers 503.
+api-break:
+	MODEL_URI=models:/churn/99 $(MON) up -d churn-api-mon
+
+# `api-fix`: restart the API with the normal @champion model.
+api-fix:
+	$(MON) up -d churn-api-mon
+
+# `load`: send fake traffic: make load RPS=10 DURATION=120 BAD=0.1
+load:
+	uv run python scripts/loadgen.py --url $(API_URL) --rps $(RPS) --seconds $(DURATION) --bad-rate $(BAD)
+
+# `drift`: Evidently report, data v1 against data v2 -> reports/drift-v1-v2.html
+drift:
+	uv run --group drift python scripts/drift_report.py
