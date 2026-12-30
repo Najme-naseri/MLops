@@ -12,3 +12,4 @@ dist/
 deploy/requirements.txt
 dist/
 deploy/requirements.txt
+reports/
