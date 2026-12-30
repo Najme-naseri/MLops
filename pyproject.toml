@@ -8,7 +8,7 @@ dependencies = [
     "boto3>=1.43.117",
     "fastapi==0.143.2",
     "mlflow==3.18.0",
-    "pandas>=3.0.6",
+    "pandas>=3.0.5,<3.1",
     "prometheus-fastapi-instrumentator==8.1.0",
     "pyyaml>=6.0.3",
     "scikit-learn>=1.9.1",
@@ -31,6 +31,9 @@ dev = [
     "pre-commit>=4.7.0",
     "pytest>=9.1.1",
     "ruff>=0.17.1",
+]
+drift = [
+    "evidently==0.7.23",
 ]
 # Append these blocks to the end of your pyproject.toml (Lab 2, step 2)
 
